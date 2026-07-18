@@ -1,9 +1,13 @@
 -- Directory comparison logic (no git required)
 -- Compares two directories and returns a git-like status result
--- WARNING: Synchronous recursive scan - large directory trees may block Neovim
+-- WARNING: Synchronous recursive scan - large directory trees may block Neovim.
+-- Directories/files matching explorer.file_filter.ignore are pruned during the
+-- scan (not just hidden afterwards), so ignored trees like node_modules are
+-- never walked.
 local M = {}
 
 local uv = vim.loop
+local glob = require("codediff.core.glob")
 
 local function normalize_dir(path)
   local abs = vim.fn.fnamemodify(path, ":p")
@@ -14,7 +18,7 @@ local function normalize_dir(path)
   return abs
 end
 
-local function scan_dir(root)
+local function scan_dir(root, ignore_patterns)
   local files = {}
 
   local function recurse(current, rel_prefix)
@@ -33,14 +37,18 @@ local function scan_dir(root)
       local rel = rel_prefix ~= "" and (rel_prefix .. "/" .. name) or name
 
       if t == "directory" then
-        recurse(abs, rel)
+        if not glob.is_ignored_dir(rel, ignore_patterns) then
+          recurse(abs, rel)
+        end
       elseif t == "file" then
-        local stat = uv.fs_stat(abs) or {}
-        files[rel] = {
-          path = rel,
-          abs = abs,
-          size = stat.size,
-        }
+        if not glob.matches_any_pattern(rel, ignore_patterns) then
+          local stat = uv.fs_stat(abs) or {}
+          files[rel] = {
+            path = rel,
+            abs = abs,
+            size = stat.size,
+          }
+        end
       end
     end
   end
@@ -101,13 +109,23 @@ end
 
 -- Compare two directories and return a git-like status_result.
 -- dir1 = "original", dir2 = "modified"
+-- opts.ignore_patterns: glob patterns to skip while scanning
+--   (defaults to explorer.file_filter.ignore from the user config)
 -- NOTE: Modification detection compares file content with readblob.
-function M.diff_directories(dir1, dir2)
+function M.diff_directories(dir1, dir2, opts)
+  opts = opts or {}
+  local ignore_patterns = opts.ignore_patterns
+  if ignore_patterns == nil then
+    local explorer_config = require("codediff.config").options.explorer or {}
+    local file_filter = explorer_config.file_filter or {}
+    ignore_patterns = file_filter.ignore or {}
+  end
+
   local root1 = normalize_dir(dir1)
   local root2 = normalize_dir(dir2)
 
-  local files1 = scan_dir(root1)
-  local files2 = scan_dir(root2)
+  local files1 = scan_dir(root1, ignore_patterns)
+  local files2 = scan_dir(root2, ignore_patterns)
 
   local result = {
     unstaged = {},

@@ -137,5 +137,62 @@ describe('dir module', function()
       vim.fn.delete(dir1, 'rf')
       vim.fn.delete(dir2, 'rf')
     end)
+
+    it('should not scan into default-ignored directories (.git, node_modules)', function()
+      local dir1 = helpers.create_temp_dir()
+      local dir2 = helpers.create_temp_dir()
+
+      vim.fn.mkdir(dir2 .. '/.git', 'p')
+      vim.fn.writefile({ 'gitconfig' }, dir2 .. '/.git/config')
+      vim.fn.mkdir(dir2 .. '/node_modules/pkg', 'p')
+      vim.fn.writefile({ 'dep' }, dir2 .. '/node_modules/pkg/index.js')
+      -- Nested node_modules (e.g. vendored packages) must be skipped too
+      vim.fn.mkdir(dir2 .. '/vendor/lib/node_modules/dep', 'p')
+      vim.fn.writefile({ 'dep' }, dir2 .. '/vendor/lib/node_modules/dep/index.js')
+      vim.fn.mkdir(dir2 .. '/src', 'p')
+      vim.fn.writefile({ 'real' }, dir2 .. '/src/real.txt')
+
+      local result = dir_mod.diff_directories(dir1, dir2)
+
+      assert.equals(1, #result.status_result.unstaged)
+      assert.equals('src/real.txt', result.status_result.unstaged[1].path)
+
+      vim.fn.delete(dir1, 'rf')
+      vim.fn.delete(dir2, 'rf')
+    end)
+
+    it('should respect custom ignore patterns passed via opts', function()
+      local dir1 = helpers.create_temp_dir()
+      local dir2 = helpers.create_temp_dir()
+
+      vim.fn.mkdir(dir2 .. '/dist', 'p')
+      vim.fn.writefile({ 'bundle' }, dir2 .. '/dist/bundle.js')
+      vim.fn.mkdir(dir2 .. '/src', 'p')
+      vim.fn.writefile({ 'real' }, dir2 .. '/src/real.txt')
+
+      local result = dir_mod.diff_directories(dir1, dir2, { ignore_patterns = { 'dist' } })
+
+      assert.equals(1, #result.status_result.unstaged)
+      assert.equals('src/real.txt', result.status_result.unstaged[1].path)
+
+      vim.fn.delete(dir1, 'rf')
+      vim.fn.delete(dir2, 'rf')
+    end)
+
+    it('should skip ignored files, not just directories', function()
+      local dir1 = helpers.create_temp_dir()
+      local dir2 = helpers.create_temp_dir()
+
+      vim.fn.writefile({ 'lock' }, dir2 .. '/bun.lock')
+      vim.fn.writefile({ 'real' }, dir2 .. '/real.txt')
+
+      local result = dir_mod.diff_directories(dir1, dir2, { ignore_patterns = { '*.lock' } })
+
+      assert.equals(1, #result.status_result.unstaged)
+      assert.equals('real.txt', result.status_result.unstaged[1].path)
+
+      vim.fn.delete(dir1, 'rf')
+      vim.fn.delete(dir2, 'rf')
+    end)
   end)
 end)

@@ -64,7 +64,10 @@ M.defaults = {
       folder_open = "\u{e5fe}", -- Nerd Font: folder-open
     },
     file_filter = {
-      ignore = { ".git/**", ".jj/**" }, -- Glob patterns to hide (e.g., {"*.lock", "dist/*"})
+      -- Glob patterns to hide (e.g., {"*.lock", "dist/*"}).
+      -- In dir-compare mode these are also pruned during the scan itself,
+      -- so ignored trees (e.g. node_modules) are never walked.
+      ignore = { ".git/**", ".jj/**", "**/node_modules/**" },
     },
     focus_on_select = false, -- Jump to modified pane after selecting a file (default: stay in explorer)
     auto_open_on_cursor = false, -- Rebind j/k/Down/Up in the explorer to also open the file under the cursor
