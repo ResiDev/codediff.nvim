@@ -189,7 +189,7 @@ describe("compact mode (#344)", function()
       assert.is_false(compact.enable(9999))
     end)
 
-    it("enable sets foldmethod=expr; disable restores prior fold settings", function()
+    it("enable folds unchanged lines; disable expands them and restores prior fold settings", function()
       local original = {}
       local modified = {}
       for i = 1, 30 do
@@ -203,9 +203,16 @@ describe("compact mode (#344)", function()
       assert.is_not_nil(session.original_win, "session must have original_win")
       assert.is_not_nil(session.modified_win, "session must have modified_win")
 
+      local function foldclosed(win, line)
+        return vim.api.nvim_win_call(win, function()
+          return vim.fn.foldclosed(line)
+        end)
+      end
+
       -- Snapshot the pre-compact fold settings on both panes.
       local pre = {}
       for _, win in ipairs({ session.original_win, session.modified_win }) do
+        assert.equal(-1, foldclosed(win, 1), "line 1 should be expanded before compact mode")
         pre[win] = {
           foldmethod = vim.wo[win].foldmethod,
           foldexpr = vim.wo[win].foldexpr,
@@ -223,6 +230,8 @@ describe("compact mode (#344)", function()
         assert.is_true(vim.wo[win].foldexpr:find("compact", 1, true) ~= nil,
           "foldexpr should reference the compact module")
         assert.is_true(vim.wo[win].foldenable)
+        assert.is_true(foldclosed(win, 1) > 0,
+          "line 1 should be folded while compact mode is enabled")
       end
 
       assert.is_true(compact.disable(tabpage))
@@ -231,6 +240,8 @@ describe("compact mode (#344)", function()
 
       -- Every pre-compact fold setting must be restored exactly.
       for _, win in ipairs({ session.original_win, session.modified_win }) do
+        assert.equal(-1, foldclosed(win, 1),
+          "compact-generated fold should be gone after disable")
         for opt, expected in pairs(pre[win]) do
           assert.equal(expected, vim.wo[win][opt],
             opt .. " should be restored on disable (win " .. win .. ")")
