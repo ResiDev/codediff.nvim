@@ -7,6 +7,33 @@ local M = {}
 
 local api = vim.api
 
+---Start syntax highlighting for a virtual buffer without setting 'filetype'.
+---Setting 'filetype' fires FileType autocmds, which can cause LSP clients to
+---attach to buffers that do not have a normal filesystem path.
+---@param buf number
+---@param filepath string
+---@return string|nil filetype
+function M.setup_syntax(buf, filepath)
+  if not api.nvim_buf_is_valid(buf) or not filepath or filepath == "" then
+    return nil
+  end
+
+  local ft = vim.filetype.match({ filename = filepath, buf = buf })
+  if not ft then
+    return nil
+  end
+
+  local lang = vim.treesitter.language.get_lang(ft) or ft
+  if pcall(vim.treesitter.start, buf, lang) then
+    vim.bo[buf].syntax = ""
+  else
+    -- TreeSitter parser not available, fall back to legacy syntax highlighting.
+    vim.bo[buf].syntax = ft
+  end
+
+  return ft
+end
+
 -- Helper function to load content into a virtual buffer and fire the loaded event
 local function load_virtual_buffer_content(buf, git_root, commit, filepath)
   local git = require("codediff.core.git")
@@ -53,21 +80,7 @@ local function load_virtual_buffer_content(buf, git_root, commit, filepath)
       vim.bo[buf].modifiable = false
       vim.bo[buf].readonly = true
 
-      -- Start TreeSitter highlighting directly without setting filetype.
-      -- Setting filetype fires FileType autocmd, which triggers LSP plugins
-      -- to attach and send textDocument/didOpen with codediff:// URI,
-      -- crashing language servers that can't handle custom URI schemes.
-      local ft = vim.filetype.match({ filename = filepath, buf = buf })
-      if ft then
-        local lang = vim.treesitter.language.get_lang(ft) or ft
-        if pcall(vim.treesitter.start, buf, lang) then
-          -- Store filetype for semantic_tokens without firing autocmds
-          vim.bo[buf].syntax = ""
-        else
-          -- TreeSitter parser not available, fall back to syntax highlighting
-          vim.bo[buf].syntax = ft
-        end
-      end
+      M.setup_syntax(buf, filepath)
 
       -- Disable diagnostics for this buffer completely
       vim.diagnostic.enable(false, { bufnr = buf })

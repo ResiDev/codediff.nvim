@@ -8,6 +8,7 @@ local diff = require("codediff.core.diff")
 local highlights = require("codediff.ui.highlights")
 local lifecycle = require("codediff.ui.lifecycle")
 local inline = require("codediff.ui.inline")
+local virtual_file = require("codediff.core.virtual_file")
 
 local ns_inline = vim.api.nvim_create_namespace("codediff-inline")
 
@@ -432,5 +433,89 @@ describe("Inline diff with explorer", function()
         .. tostring(session_after.modified_bufnr) .. ", expected " .. tostring(bufnr_first) .. ")")
 
     vim.fn.delete(repo, "rf")
+  end)
+
+  -- =========================================================================
+  -- Test 7: Staged virtual files keep syntax without triggering LSP attachment
+  -- =========================================================================
+  it("Starts TreeSitter directly for staged files selected in the explorer", function()
+    if vim.fn.executable("git") ~= 1 then
+      pending("git not available")
+      return
+    end
+
+    local repo = vim.fn.tempname()
+    vim.fn.mkdir(repo, "p")
+    local function git(args)
+      local out = vim.fn.system({ "git", "-C", repo, unpack(args) })
+      assert(vim.v.shell_error == 0, "git " .. table.concat(args, " ") .. " failed: " .. out)
+    end
+    git({ "init", "-q" })
+    git({ "config", "user.email", "t@t" })
+    git({ "config", "user.name", "t" })
+
+    local rel = "generated-types.ts"
+    vim.fn.writefile({ "export type User = { id: number }" }, repo .. "/" .. rel)
+    git({ "add", rel })
+    git({ "commit", "-qm", "initial" })
+    vim.fn.writefile({ "export type User = { id: number; name: string }" }, repo .. "/" .. rel)
+    git({ "add", rel })
+
+    local _, tabpage = create_explorer_placeholder(repo)
+    local filetype_events = {}
+    local autocmd_id = vim.api.nvim_create_autocmd("FileType", {
+      callback = function(args)
+        filetype_events[args.buf] = (filetype_events[args.buf] or 0) + 1
+      end,
+    })
+
+    local setup_calls = {}
+    local original_setup_syntax = virtual_file.setup_syntax
+    virtual_file.setup_syntax = function(buf, filepath)
+      local ft = original_setup_syntax(buf, filepath)
+      table.insert(setup_calls, { buf = buf, filepath = filepath, filetype = ft })
+      return ft
+    end
+
+    local ok, err = pcall(function()
+      assert.is_true(view.update(tabpage, {
+        mode = "explorer",
+        git_root = repo,
+        original_path = rel,
+        modified_path = rel,
+        original_revision = "HEAD",
+        modified_revision = ":0",
+      }, false))
+
+      assert.is_true(vim.wait(2000, function()
+        return #setup_calls > 0
+      end, 20), "Timed out waiting for staged buffer syntax setup")
+
+      local call = setup_calls[#setup_calls]
+      assert.equal(rel, call.filepath)
+      assert.equal("typescript", call.filetype)
+      assert.is_true(vim.api.nvim_buf_is_valid(call.buf))
+      assert.equal("nofile", vim.bo[call.buf].buftype)
+      assert.equal("", vim.bo[call.buf].filetype,
+        "Staged buffer must not set filetype because that can attach an LSP")
+      assert.equal(0, filetype_events[call.buf] or 0,
+        "Staged buffer must not fire FileType autocmds")
+      assert.equal(0, #vim.lsp.get_clients({ bufnr = call.buf }),
+        "Staged buffer must not have LSP clients attached")
+
+      if vim.bo[call.buf].syntax == "" then
+        local parser_ok, parser = pcall(vim.treesitter.get_parser, call.buf)
+        assert.is_true(parser_ok and parser ~= nil,
+          "TreeSitter should be active when legacy syntax fallback is not used")
+      else
+        assert.equal("typescript", vim.bo[call.buf].syntax,
+          "Missing TreeSitter parser should fall back to TypeScript syntax")
+      end
+    end)
+
+    virtual_file.setup_syntax = original_setup_syntax
+    vim.api.nvim_del_autocmd(autocmd_id)
+    vim.fn.delete(repo, "rf")
+    assert(ok, err)
   end)
 end)

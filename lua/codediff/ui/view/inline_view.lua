@@ -6,6 +6,7 @@ local lifecycle = require("codediff.ui.lifecycle")
 local auto_refresh = require("codediff.ui.auto_refresh")
 local config = require("codediff.config")
 local diff_module = require("codediff.core.diff")
+local virtual_file = require("codediff.core.virtual_file")
 local inline = require("codediff.ui.inline")
 local semantic = require("codediff.ui.semantic_tokens")
 local layout = require("codediff.ui.layout")
@@ -28,7 +29,8 @@ local function compute_and_render_inline(
   original_is_virtual,
   modified_is_virtual,
   modified_win,
-  auto_scroll_to_first_hunk
+  auto_scroll_to_first_hunk,
+  filetype
 )
   local diff_options = {
     max_computation_time_ms = config.options.diff.max_computation_time_ms,
@@ -42,7 +44,7 @@ local function compute_and_render_inline(
     return nil
   end
 
-  inline.render_inline_diff(modified_buf, lines_diff, original_lines, modified_lines)
+  inline.render_inline_diff(modified_buf, lines_diff, original_lines, modified_lines, { filetype = filetype })
 
   if original_is_virtual then
     semantic.apply_semantic_tokens(original_buf, modified_buf)
@@ -358,6 +360,7 @@ function M.update(tabpage, session_config, auto_scroll_to_first_hunk)
 
   local original_is_virtual = is_virtual_revision(session_config.original_revision)
   local modified_is_virtual = is_virtual_revision(session_config.modified_revision)
+  local modified_filetype
 
   -- For inline mode, load ALL virtual buffers via git.get_file_content into scratch
   -- buffers instead of codediff:// URIs (avoids race conditions and bufhidden=wipe)
@@ -371,10 +374,6 @@ function M.update(tabpage, session_config, auto_scroll_to_first_hunk)
     vim.bo[mod_buf].buftype = "nofile"
     vim.bo[mod_buf].modifiable = true
     vim.api.nvim_win_set_buf(modified_win, mod_buf)
-    local ft = vim.filetype.match({ filename = session_config.modified_path })
-    if ft then
-      vim.bo[mod_buf].filetype = ft
-    end
   else
     local modified_info = prepare_buffer(false, session_config.git_root, nil, session_config.modified_path)
     if modified_info.needs_edit then
@@ -404,7 +403,17 @@ function M.update(tabpage, session_config, auto_scroll_to_first_hunk)
     local original_lines = vim.api.nvim_buf_get_lines(orig_buf, 0, -1, false)
     local modified_lines = vim.api.nvim_buf_get_lines(mod_buf, 0, -1, false)
 
-    local lines_diff = compute_and_render_inline(mod_buf, orig_buf, original_lines, modified_lines, original_is_virtual, modified_is_virtual, modified_win, should_auto_scroll)
+    local lines_diff = compute_and_render_inline(
+      mod_buf,
+      orig_buf,
+      original_lines,
+      modified_lines,
+      original_is_virtual,
+      modified_is_virtual,
+      modified_win,
+      should_auto_scroll,
+      modified_filetype
+    )
 
     if lines_diff then
       lifecycle.update_buffers(tabpage, orig_buf, mod_buf)
@@ -477,6 +486,7 @@ function M.update(tabpage, session_config, auto_scroll_to_first_hunk)
         vim.bo[mod_buf].modifiable = true
         vim.api.nvim_buf_set_lines(mod_buf, 0, -1, false, lines)
         vim.bo[mod_buf].modifiable = false
+        modified_filetype = virtual_file.setup_syntax(mod_buf, session_config.modified_path)
         pending.modified = false
         check_ready()
       end)
