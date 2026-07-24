@@ -266,6 +266,15 @@ function M.disable(tabpage)
   local saved = session.compact_saved_fold_state or {}
   for win, fold_state in pairs(saved) do
     if vim.api.nvim_win_is_valid(win) then
+      -- Re-evaluate the expression with no folds before restoring the previous
+      -- fold method. Without this, Neovim preserves compact's expression folds
+      -- as manual folds when the prior foldmethod was "manual", leaving the
+      -- window visually collapsed even though compact mode is disabled.
+      vim.wo[win].foldexpr = "0"
+      vim.api.nvim_win_call(win, function()
+        vim.cmd("silent! normal! zx")
+      end)
+
       vim.wo[win].foldmethod = fold_state.foldmethod
       vim.wo[win].foldexpr = fold_state.foldexpr
       vim.wo[win].foldlevel = fold_state.foldlevel
