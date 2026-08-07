@@ -31,6 +31,7 @@ local M = {}
 local api = vim.api
 local bit = require("bit")
 local compat = require("codediff.core.compat")
+local config = require("codediff.config")
 
 -- Namespace for semantic token highlights
 local ns_semantic = api.nvim_create_namespace("codediff_semantic_tokens")
@@ -172,12 +173,29 @@ function M.apply_semantic_tokens(left_buf, right_buf)
     return false
   end
 
-  -- Find a client that supports semantic tokens
+  -- Get URI and content from left buffer
+  local left_uri = vim.uri_from_bufnr(left_buf)
+
+  -- A virtual (codediff://) left buffer has no path on disk, and we are about to
+  -- announce it to a server that never asked for it. Servers which resolve URIs
+  -- to real filesystem paths can crash outright on one rather than reject it:
+  -- tsgo panics with `vfs: path "" is not absolute` inside handleDidOpen and
+  -- takes the whole process down, so every diff of a TS file kills the user's
+  -- language server. Nothing in the LSP spec lets a server advertise that it
+  -- tolerates foreign URI schemes, so this is opt-in by client name.
+  -- TreeSitter still highlights the pane when no client qualifies.
+  local needs_virtual_uri = not vim.startswith(left_uri, "file://")
+  local allowed = config.options.diff.semantic_tokens_clients or {}
+
+  -- Find a client that supports semantic tokens, and that may be told about a
+  -- virtual URI if this side of the diff is one
   local client = nil
   for _, c in ipairs(clients) do
     if c.server_capabilities.semanticTokensProvider then
-      client = c
-      break
+      if not needs_virtual_uri or vim.tbl_contains(allowed, c.name) then
+        client = c
+        break
+      end
     end
   end
 
@@ -185,8 +203,6 @@ function M.apply_semantic_tokens(left_buf, right_buf)
     return false
   end
 
-  -- Get URI and content from left buffer
-  local left_uri = vim.uri_from_bufnr(left_buf)
   local left_lines = api.nvim_buf_get_lines(left_buf, 0, -1, false)
   local left_text = table.concat(left_lines, "\n")
 

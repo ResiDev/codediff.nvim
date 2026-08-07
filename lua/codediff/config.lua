@@ -47,6 +47,14 @@ M.defaults = {
     compute_moves = false, -- Detect moved code blocks (opt-in, may increase diff computation time)
     compact_context_lines = 3, -- Number of context lines around hunks in compact mode
     compact_sync_folds = true, -- Sync fold open/close across panes in compact mode (mirrors Vim diff mode behavior)
+    -- LSP client names allowed to receive `textDocument/didOpen` for the virtual
+    -- (codediff://) side of a diff, so semantic tokens can be fetched for it.
+    -- The LSP spec has no capability for "accepts arbitrary URI schemes", and a
+    -- server that resolves URIs to real filesystem paths can hard-crash on one:
+    -- tsgo panics with `vfs: path "" is not absolute` and the process dies.
+    -- So this is opt-in per client name. The real-file side of the diff is
+    -- unaffected, and TreeSitter still highlights the virtual side either way.
+    semantic_tokens_clients = {},
   },
 
   -- Explorer panel configuration
