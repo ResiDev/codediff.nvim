@@ -85,6 +85,32 @@ describe("Semantic tokens virtual URI guard", function()
     assert.equal(0, #notified, "must not notify the server about a codediff:// URI")
   end)
 
+  -- The crash that survived the first fix: an unnamed scratch pane yields the
+  -- 7-character URI "file://", which passed a plain file:// scheme check
+  it("does not send didOpen for an unnamed buffer", function()
+    config.options.diff.semantic_tokens_clients = {}
+
+    local unnamed = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(unnamed, 0, -1, false, { "const x = 1" })
+    assert.equal("file://", vim.uri_from_bufnr(unnamed), "precondition: degenerate URI")
+
+    local ok = semantic.apply_semantic_tokens(unnamed, make_real_buf())
+
+    assert.equal(false, ok, "should decline a buffer with no name")
+    assert.equal(0, #notified, "must not notify the server about an empty path")
+  end)
+
+  it("does not send didOpen for an unnamed buffer even when the client is allowlisted", function()
+    config.options.diff.semantic_tokens_clients = { "tsgo" }
+
+    local unnamed = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(unnamed, 0, -1, false, { "const x = 1" })
+
+    semantic.apply_semantic_tokens(unnamed, make_real_buf())
+
+    assert.equal(0, #notified, "an empty path is useless to every server")
+  end)
+
   it("sends didOpen for a virtual URI once the client is allowlisted", function()
     config.options.diff.semantic_tokens_clients = { "tsgo" }
 

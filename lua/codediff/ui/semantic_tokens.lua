@@ -173,6 +173,17 @@ function M.apply_semantic_tokens(left_buf, right_buf)
     return false
   end
 
+  -- An unnamed buffer yields the degenerate URI "file://" -- a file scheme with an
+  -- empty path. Our scratch panes hit this whenever nvim_buf_set_name fails (the
+  -- name is fixed per tabpage, so reopening a diff on the same tabpage raises E95
+  -- and the pcall around it swallows the error, leaving the buffer unnamed).
+  -- Announcing that URI made tsgo resolve "" as a path and panic with
+  -- `vfs: path "" is not absolute`, killing the server on every :CodeDiff.
+  -- No server can do anything useful with it, so this is never worth sending.
+  if api.nvim_buf_get_name(left_buf) == "" then
+    return false
+  end
+
   -- Get URI and content from left buffer
   local left_uri = vim.uri_from_bufnr(left_buf)
 
